@@ -1,5 +1,12 @@
 package com.tss.bizwork
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import java.net.URLEncoder
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+
 import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,8 +31,11 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import com.tss.bizwork.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -34,12 +44,39 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
+val BizColors = lightColorScheme(
+    primary = Color(0xFF0E3A5C),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6E8F7),
+    onPrimaryContainer = Color(0xFF0A2A44),
+    secondary = Color(0xFF1F7BC4),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDDEBF8),
+    surface = Color(0xFFF7F9FB),
+    background = Color(0xFFF7F9FB)
+)
+
+@Composable
+fun BrandHeader(subtitle: String? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Image(
+            painter = painterResource(R.drawable.ic_logo),
+            contentDescription = "Tech Singh Solutions logo",
+            modifier = Modifier.size(44.dp)
+        )
+        Column {
+            Text("Tech Singh Solutions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notifier.createChannel(this)
         setContent {
-            MaterialTheme { BizApp() }
+            MaterialTheme(colorScheme = BizColors) { BizApp() }
         }
     }
 }
@@ -94,7 +131,7 @@ fun LoginScreen(vm: AppVm, employees: List<Employee>) {
 
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center) {
         if (employees.isEmpty()) {
-            Text("Set up TSS Work", style = MaterialTheme.typography.headlineSmall)
+            BrandHeader("Set up your workspace")
             Spacer(Modifier.height(8.dp))
             Text("Create the admin account first. You can add staff afterwards.")
             Spacer(Modifier.height(12.dp))
@@ -107,7 +144,7 @@ fun LoginScreen(vm: AppVm, employees: List<Employee>) {
                 enabled = name.isNotBlank() && pin.length >= 4
             ) { Text("Create admin and start") }
         } else {
-            Text("Who are you?", style = MaterialTheme.typography.headlineSmall)
+            BrandHeader("Sign in")
             Spacer(Modifier.height(12.dp))
             LazyColumn(Modifier.weight(1f)) {
                 items(employees) { e ->
@@ -162,10 +199,11 @@ enum class MainTab(val label: String, val icon: ImageVector) {
     REPORT("Reports", Icons.Filled.Share)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainTabs(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(0) }
-    Scaffold(bottomBar = {
+    Scaffold(topBar = { TopAppBar(title = { BrandHeader() }) }, bottomBar = {
         NavigationBar {
             MainTab.entries.forEachIndexed { i, t ->
                 NavigationBarItem(
@@ -178,13 +216,19 @@ fun MainTabs(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long
         }
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (MainTab.entries[tab]) {
+            AnimatedContent(
+                targetState = MainTab.entries[tab],
+                label = "tab",
+                transitionSpec = {
+                    (fadeIn(tween(250)) + slideInHorizontally(tween(250)) { it / 6 }) togetherWith fadeOut(tween(150))
+                }
+            ) { t -> when (t) {
                 MainTab.HOME -> HomeTab(vm, user, employees, onOpen)
                 MainTab.WORK -> WorkTab(vm, user, employees, onOpen)
                 MainTab.CAL -> CalendarTab(vm, user, employees, onOpen)
                 MainTab.ATT -> AttendanceTab(vm, user, employees)
                 MainTab.REPORT -> ReportsTab(vm, user)
-            }
+            } }
         }
     }
 }
@@ -215,6 +259,7 @@ fun HomeTab(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long)
                 StatCard("Done", mine.count { it.status == ST_DONE }.toString(), Modifier.weight(1f))
             }
         }
+        item { DashboardProgress(mine) }
         item { Text("Today's plan", style = MaterialTheme.typography.titleMedium) }
         if (todayPlan.isEmpty()) item { Text("Nothing planned for today.") }
         items(todayPlan, key = { it.id }) { w -> WorkRow(w, names) { onOpen(w.id) } }
@@ -252,7 +297,12 @@ fun WorkRow(w: WorkItem, names: Map<Long, String>, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelMedium
             )
             if (w.dueAt != null) {
-                Text("Due ${fmtDateTime(w.dueAt)}", style = MaterialTheme.typography.labelMedium)
+                val overdue = w.status != ST_DONE && w.dueAt < System.currentTimeMillis()
+                Text(
+                    if (overdue) "OVERDUE • due ${fmtDateTime(w.dueAt)}" else "Due ${fmtDateTime(w.dueAt)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (overdue) MaterialTheme.colorScheme.error else Color.Unspecified
+                )
             }
         }
     }
@@ -412,6 +462,16 @@ fun ReportsTab(vm: AppVm, user: Employee) {
                 status = "Ready: ${file.name}"
             }
         }) { Text("Export and share") }
+        Button(
+            onClick = {
+                status = "Preparing WhatsApp..."
+                vm.export(period, format) { file ->
+                    Exporter.share(ctx, file, "com.whatsapp")
+                    status = "Opened WhatsApp with ${file.name}"
+                }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366))
+        ) { Text("Send report on WhatsApp") }
         if (status.isNotBlank()) Text(status)
         Text(
             if (user.isAdmin) "Admin reports include all staff."
@@ -477,6 +537,8 @@ fun AddWorkDialog(
     var assignee by remember { mutableStateOf<Long?>(user.id) }
     var due by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var priority by remember { mutableStateOf("NORMAL") }
     var remind by remember { mutableStateOf(true) }
     var calendar by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -495,6 +557,12 @@ fun AddWorkDialog(
                 Field(customer, { customer = it }, "Customer")
                 Field(title, { title = it }, "Work description")
                 Field(folder, { folder = it }, "Folder / project")
+                Field(phone, { phone = it }, "Customer WhatsApp number (optional)")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("LOW" to "Low", "NORMAL" to "Normal", "HIGH" to "High", "URGENT" to "Urgent").forEach { (k, label) ->
+                        FilterChip(selected = priority == k, onClick = { priority = k }, label = { Text(label) })
+                    }
+                }
                 Text("Assign to", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     staffChoices.forEach { e ->
@@ -531,6 +599,8 @@ fun AddWorkDialog(
                     customer = customer,
                     title = title,
                     folder = folder,
+                    phone = phone,
+                    priority = priority,
                     assignee = assignee,
                     due = dueMs,
                     firstNote = note,
@@ -547,6 +617,7 @@ fun AddWorkDialog(
 @Composable
 fun WorkDetail(vm: AppVm, user: Employee, id: Long, employees: List<Employee>, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    val ctx = LocalContext.current
     val work by vm.work.collectAsState()
     val w = work.firstOrNull { it.id == id }
     val notesFlow = remember(id) { vm.notes(id) }
@@ -574,6 +645,13 @@ fun WorkDetail(vm: AppVm, user: Employee, id: Long, employees: List<Employee>, o
             Text("Assigned to: ${nameOf(names, w.assignedTo)}")
             Text("Due: ${fmtDateTime(w.dueAt)}")
             Text("Created: ${fmtDateTime(w.createdAt)}")
+            Text("Customer phone: ${w.phone.ifBlank { "-" }}   •   Priority: ${w.priority}")
+            if (w.phone.isNotBlank()) {
+                Button(
+                    onClick = { openWhatsApp(ctx, w) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366))
+                ) { Text("WhatsApp customer") }
+            }
             if (w.calendarEventId != null) Text("Added to calendar")
 
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -643,4 +721,34 @@ fun Field(
         ),
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+/** Opens WhatsApp with a prepared message to the customer. The user taps Send. */
+fun openWhatsApp(ctx: Context, w: WorkItem) {
+    val digits = w.phone.filter { it.isDigit() }.let { if (it.length == 10) "91$it" else it }
+    val kind = if (w.type == TYPE_JOB) "job" else "complaint"
+    val msg = "Dear ${w.customer}, your $kind ${w.number} (${w.title}) is now ${statusLabel(w.status).lowercase()}. - Tech Singh Solutions"
+    val url = "https://wa.me/$digits?text=" + URLEncoder.encode(msg, "UTF-8").replace("+", "%20")
+    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** Home dashboard: animated overall completion and per-folder progress bars. */
+@Composable
+fun DashboardProgress(items: List<WorkItem>) {
+    val total = items.size
+    val done = items.count { it.status == ST_DONE }
+    val pct = if (total == 0) 0f else done.toFloat() / total
+    val animated by animateFloatAsState(targetValue = pct, animationSpec = tween(900), label = "overall")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Completion: ${(animated * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
+            LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth())
+            items.groupBy { it.folder }.entries.take(4).forEach { (folder, list) ->
+                val fp = list.count { it.status == ST_DONE }.toFloat() / list.size
+                val fa by animateFloatAsState(targetValue = fp, animationSpec = tween(900), label = folder)
+                Text("$folder: ${list.count { it.status == ST_DONE }}/${list.size} done", style = MaterialTheme.typography.labelMedium)
+                LinearProgressIndicator(progress = { fa }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
 }

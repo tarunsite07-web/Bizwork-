@@ -72,7 +72,9 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         due: Long?,
         firstNote: String,
         remind: Boolean,
-        useCalendar: Boolean
+        useCalendar: Boolean,
+        phone: String = "",
+        priority: String = "NORMAL"
     ) {
         val creator = _me.value?.id ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -84,6 +86,8 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 customer = customer.trim(),
                 title = title.trim(),
                 folder = folder.trim().ifBlank { "General" },
+                phone = phone.filter { it.isDigit() || it == '+' },
+                priority = priority,
                 assignedTo = assignee,
                 dueAt = due
             )

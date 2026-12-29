@@ -106,7 +106,7 @@ object Exporter {
     }
 
     /** Opens the Android share sheet (WhatsApp, Gmail, Drive, Excel, etc.). */
-    fun share(ctx: Context, file: File) {
+    fun share(ctx: Context, file: File, pkg: String? = null) {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
         val mime = when (file.extension) {
             "pdf" -> "application/pdf"
@@ -117,6 +117,15 @@ object Exporter {
             .setType(mime)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (pkg != null) {
+            send.setPackage(pkg)
+            try {
+                ctx.startActivity(send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (e: android.content.ActivityNotFoundException) {
+                // WhatsApp not installed: fall back to the normal share sheet
+            }
+        }
         ctx.startActivity(Intent.createChooser(send, "Share report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

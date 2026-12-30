@@ -51,3 +51,6 @@ fun statusLabel(s: String): String = when (s) {
 
 fun nameOf(names: Map<Long, String>, id: Long?): String =
     id?.let { names[it] } ?: "Unassigned"
+
+fun addMonths(ms: Long, months: Int): Long =
+    Calendar.getInstance().apply { timeInMillis = ms; add(Calendar.MONTH, months) }.timeInMillis

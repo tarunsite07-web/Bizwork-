@@ -15,6 +15,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,6 +64,18 @@ val BizColors = lightColorScheme(
     background = Color(0xFFF7F9FB)
 )
 
+val BizDark = darkColorScheme(
+    primary = Color(0xFF8CC7F0),
+    onPrimary = Color(0xFF0A2A44),
+    primaryContainer = Color(0xFF1B4D73),
+    onPrimaryContainer = Color(0xFFD6E8F7),
+    secondary = Color(0xFF4DA3E6),
+    onSecondary = Color(0xFF0A2A44),
+    secondaryContainer = Color(0xFF1B3A52),
+    background = Color(0xFF0E1620),
+    surface = Color(0xFF16222E)
+)
+
 @Composable
 fun BrandHeader(subtitle: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -77,7 +96,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Notifier.createChannel(this)
         setContent {
-            MaterialTheme(colorScheme = BizColors) { BizApp() }
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) BizDark else BizColors) { BizApp() }
         }
     }
 }
@@ -196,6 +215,7 @@ enum class MainTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Filled.Home),
     WORK("Work", Icons.Filled.Build),
     CAL("Calendar", Icons.Filled.DateRange),
+    CUST("CRM", Icons.Filled.Star),
     ATT("Attendance", Icons.Filled.Person),
     REPORT("Reports", Icons.Filled.Share)
 }
@@ -228,6 +248,7 @@ fun MainTabs(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long
                 MainTab.WORK -> WorkTab(vm, user, employees, onOpen)
                 MainTab.CAL -> CalendarTab(vm, user, employees, onOpen)
                 MainTab.ATT -> AttendanceTab(vm, user, employees)
+                MainTab.CUST -> CrmTab(vm, user)
                 MainTab.REPORT -> ReportsTab(vm, user)
             } }
         }
@@ -237,6 +258,7 @@ fun MainTabs(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long
 @Composable
 fun HomeTab(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long) -> Unit) {
     val work by vm.work.collectAsState()
+    val amc by vm.amc.collectAsState()
     var showStaff by remember { mutableStateOf(false) }
     val names = employees.associate { it.id to it.name }
     val start = startOfToday()
@@ -250,8 +272,18 @@ fun HomeTab(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long)
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Text("Hello, ${user.name}", style = MaterialTheme.typography.headlineSmall)
-            Text("${if (user.isAdmin) "Admin" else "Staff"} • ${todayKey()}", style = MaterialTheme.typography.labelMedium)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)))
+                    .padding(18.dp)
+            ) {
+                Column {
+                    Text("Hello, ${user.name}", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("${if (user.isAdmin) "Admin" else "Staff"} • ${todayKey()}", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+                }
+            }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -261,6 +293,19 @@ fun HomeTab(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long)
             }
         }
         item { DashboardProgress(mine) }
+        item { CrmHomeCard(vm) }
+        item {
+            val due = amc.count { it.active && it.nextDueAt < System.currentTimeMillis() + 30L * DAY_MS }
+            if (due > 0) {
+                Card(Modifier.fillMaxWidth()) {
+                    Text(
+                        "$due service contract(s) due in the next 30 days. Open Customers to review.",
+                        modifier = Modifier.padding(14.dp),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
         item { Text("Today's plan", style = MaterialTheme.typography.titleMedium) }
         if (todayPlan.isEmpty()) item { Text("Nothing planned for today.") }
         items(todayPlan, key = { it.id }) { w -> WorkRow(w, names) { onOpen(w.id) } }
@@ -570,7 +615,7 @@ fun AddWorkDialog(
                         FilterChip(selected = assignee == e.id, onClick = { assignee = e.id }, label = { Text(e.name) })
                     }
                 }
-                Field(due, { due = it }, "Due date and time (yyyy-MM-dd HH:mm)")
+                DateTimeField(due, { due = it }, "Due date and time")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = remind, onCheckedChange = { remind = it })
                     Text("Reminder with sound")

@@ -27,6 +27,16 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     val attendanceToday: StateFlow<List<Attendance>> =
         dao.attendanceDay(todayKey()).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val customers: StateFlow<List<Customer>> =
+        dao.customers().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val amc: StateFlow<List<AmcContract>> =
+        dao.amcFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val leads: StateFlow<List<Lead>> =
+        dao.leads().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val interactions: StateFlow<List<Interaction>> =
+        dao.interactions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _me = MutableStateFlow<Employee?>(null)
     val me: StateFlow<Employee?> = _me.asStateFlow()
 
@@ -150,6 +160,188 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                     dao.updateAttendance(a.copy(checkOut = now))
                 else -> message.value = if (checkIn) "Already checked in" else "Check in first"
             }
+        }
+    }
+
+    // ---- Customers and service contracts (AMC) ----
+
+    fun addCustomer(name: String, phone: String, address: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.insertCustomer(
+                Customer(
+                    name = name.trim(),
+                    phone = phone.filter { it.isDigit() || it == '+' },
+                    address = address.trim()
+                )
+            )
+            message.value = "Customer saved"
+        }
+    }
+
+    fun deleteCustomer(c: Customer) {
+        if (_me.value?.isAdmin != true) return
+        viewModelScope.launch(Dispatchers.IO) {
+            amc.value.filter { it.customerId == c.id }.forEach {
+                ReminderScheduler.cancelAmc(ctx, it.id)
+                dao.deleteAmc(it)
+            }
+            dao.deleteCustomer(c)
+        }
+    }
+
+    fun addAmc(c: Customer, title: String, months: Int, firstDue: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val base = AmcContract(customerId = c.id, title = title.trim(), frequencyMonths = months, nextDueAt = firstDue)
+            val id = dao.insertAmc(base)
+            ReminderScheduler.scheduleAmc(ctx, base.copy(id = id), c.name)
+            message.value = "Service contract added"
+        }
+    }
+
+    fun markServiced(a: AmcContract, customerName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = a.copy(nextDueAt = addMonths(System.currentTimeMillis(), a.frequencyMonths))
+            dao.updateAmc(updated)
+            ReminderScheduler.scheduleAmc(ctx, updated, customerName)
+            message.value = "Next service: ${fmtDateTime(updated.nextDueAt)}"
+        }
+    }
+
+    fun deleteAmc(a: AmcContract) {
+        viewModelScope.launch(Dispatchers.IO) {
+            ReminderScheduler.cancelAmc(ctx, a.id)
+            dao.deleteAmc(a)
+        }
+    }
+
+    // ---- CRM: leads, pipeline, follow-ups, activity log ----
+
+    fun addLead(name: String, phone: String, source: String, interest: String, value: Long, followUpAt: Long, rating: String = "WARM") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val lead = Lead(
+                name = name.trim(),
+                phone = phone,
+                source = source,
+                interest = interest.trim(),
+                value = value,
+                followUpAt = followUpAt,
+                rating = rating
+            )
+            val id = dao.insertLead(lead)
+            FollowUps.schedule(ctx, lead.copy(id = id))
+            message.value = "Lead added"
+        }
+    }
+
+    fun setStage(l: Lead, stage: String, lostReason: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val closed = stage == "WON" || stage == "LOST"
+            val updated = l.copy(
+                stage = stage,
+                followUpAt = if (closed) 0L else l.followUpAt,
+                lostReason = if (stage == "LOST") lostReason else ""
+            )
+            dao.updateLead(updated)
+            FollowUps.schedule(ctx, updated)
+            dao.insertInteraction(Interaction(refType = "LEAD", refId = l.id, kind = "STAGE", note = "Moved to ${stageLabel(stage)}"))
+            if (stage == "WON") {
+                makeCustomer(updated)
+                message.value = "Won. Customer record is ready."
+            }
+        }
+    }
+
+    fun setRating(l: Lead, rating: String) {
+        viewModelScope.launch(Dispatchers.IO) { dao.updateLead(l.copy(rating = rating)) }
+    }
+
+    fun setFollowUp(l: Lead, at: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val u = l.copy(followUpAt = at)
+            dao.updateLead(u)
+            FollowUps.schedule(ctx, u)
+            dao.insertInteraction(Interaction(refType = "LEAD", refId = l.id, kind = "NOTE", note = "Follow-up set for ${fmtDateTime(at)}"))
+        }
+    }
+
+    fun convertLead(l: Lead) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cid = makeCustomer(l)
+            dao.insertInteraction(Interaction(refType = "CUSTOMER", refId = cid, kind = "NOTE", note = "Created from lead ${l.name}"))
+            message.value = "Customer record ready"
+        }
+    }
+
+    fun logActivity(refType: String, refId: Long, kind: String, note: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.insertInteraction(Interaction(refType = refType, refId = refId, kind = kind, note = note.trim()))
+        }
+    }
+
+    fun deleteLead(l: Lead) {
+        if (_me.value?.isAdmin != true) return
+        viewModelScope.launch(Dispatchers.IO) {
+            FollowUps.cancel(ctx, l.id)
+            dao.deleteInteractionsFor("LEAD", l.id)
+            dao.deleteLead(l)
+        }
+    }
+
+    /** Returns the existing customer with the same phone or name, or creates one. */
+    private suspend fun makeCustomer(l: Lead): Long {
+        val existing = dao.allCustomers().firstOrNull {
+            (l.phone.isNotBlank() && it.phone == l.phone) || it.name.equals(l.name, ignoreCase = true)
+        }
+        return existing?.id ?: dao.insertCustomer(Customer(name = l.name, phone = l.phone, address = ""))
+    }
+
+    // ---- Quotes ----
+
+    val quotes: StateFlow<List<Quote>> =
+        dao.quotes().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val quoteItems: StateFlow<List<QuoteItem>> =
+        dao.quoteItems().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun saveQuote(
+        editing: Quote?,
+        customerName: String,
+        phone: String,
+        address: String,
+        subject: String,
+        gstPercent: Int,
+        validUntil: Long,
+        lines: List<QuoteLine>
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val base = editing ?: Quote(number = "Q-%04d".format(dao.quoteCount() + 1), customerName = "")
+            val q = base.copy(
+                customerName = customerName.trim(),
+                customerPhone = phone,
+                customerAddress = address.trim(),
+                title = subject.trim(),
+                gstPercent = gstPercent,
+                validUntil = validUntil
+            )
+            val id = if (editing == null) dao.insertQuote(q) else {
+                dao.updateQuote(q)
+                q.id
+            }
+            dao.deleteItemsFor(id)
+            lines.forEach {
+                dao.insertQuoteItem(QuoteItem(quoteId = id, description = it.description, qty = it.qty, rate = it.rate))
+            }
+            message.value = "Quote saved"
+        }
+    }
+
+    fun setQuoteStatus(q: Quote, status: String) {
+        viewModelScope.launch(Dispatchers.IO) { dao.updateQuote(q.copy(status = status)) }
+    }
+
+    fun deleteQuote(q: Quote) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteItemsFor(q.id)
+            dao.deleteQuote(q)
         }
     }
 

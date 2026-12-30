@@ -84,6 +84,108 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+@Entity(tableName = "customers")
+data class Customer(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String,
+    val address: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/** Annual maintenance / service contract. Reminder fires on nextDueAt. */
+@Entity(tableName = "amc_contracts", indices = [Index("customerId")])
+data class AmcContract(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val customerId: Long,
+    val title: String,
+    val frequencyMonths: Int,
+    val nextDueAt: Long,
+    val active: Boolean = true
+)
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `customers` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `phone` TEXT NOT NULL, `address` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `amc_contracts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `customerId` INTEGER NOT NULL, `title` TEXT NOT NULL, `frequencyMonths` INTEGER NOT NULL, `nextDueAt` INTEGER NOT NULL, `active` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_amc_contracts_customerId` ON `amc_contracts` (`customerId`)")
+    }
+}
+
+@Entity(tableName = "leads", indices = [Index("stage")])
+data class Lead(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val source: String = "Walk-in",
+    val interest: String = "",
+    val stage: String = "NEW",
+    val value: Long = 0L,
+    val followUpAt: Long = 0L,
+    @ColumnInfo(defaultValue = "WARM") val rating: String = "WARM",
+    @ColumnInfo(defaultValue = "") val lostReason: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/** Activity log entry. refType is "LEAD" or "CUSTOMER". */
+@Entity(tableName = "interactions", indices = [Index(value = ["refType", "refId"])])
+data class Interaction(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val refType: String,
+    val refId: Long,
+    val kind: String,
+    val note: String = "",
+    val at: Long = System.currentTimeMillis()
+)
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `leads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `phone` TEXT NOT NULL, `source` TEXT NOT NULL, `interest` TEXT NOT NULL, `stage` TEXT NOT NULL, `value` INTEGER NOT NULL, `followUpAt` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_leads_stage` ON `leads` (`stage`)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `interactions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `refType` TEXT NOT NULL, `refId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_interactions_refType_refId` ON `interactions` (`refType`, `refId`)")
+    }
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `leads` ADD COLUMN `rating` TEXT NOT NULL DEFAULT 'WARM'")
+        db.execSQL("ALTER TABLE `leads` ADD COLUMN `lostReason` TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+@Entity(tableName = "quotes", indices = [Index("status")])
+data class Quote(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val number: String,
+    val customerName: String,
+    val customerPhone: String = "",
+    val customerAddress: String = "",
+    val title: String = "",
+    val gstPercent: Int = 18,
+    val status: String = "DRAFT",
+    val validUntil: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "quote_items", indices = [Index("quoteId")])
+data class QuoteItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val quoteId: Long,
+    val description: String,
+    val qty: Int,
+    val rate: Long
+)
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `quotes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `number` TEXT NOT NULL, `customerName` TEXT NOT NULL, `customerPhone` TEXT NOT NULL, `customerAddress` TEXT NOT NULL, `title` TEXT NOT NULL, `gstPercent` INTEGER NOT NULL, `status` TEXT NOT NULL, `validUntil` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_quotes_status` ON `quotes` (`status`)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `quote_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `quoteId` INTEGER NOT NULL, `description` TEXT NOT NULL, `qty` INTEGER NOT NULL, `rate` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_quote_items_quoteId` ON `quote_items` (`quoteId`)")
+    }
+}
+
 @Dao
 interface AppDao {
     @Query("SELECT * FROM employees ORDER BY name")
@@ -142,11 +244,89 @@ interface AppDao {
 
     @Query("SELECT * FROM attendance WHERE date BETWEEN :from AND :to ORDER BY date, employeeId")
     suspend fun attendanceRange(from: String, to: String): List<Attendance>
+
+    @Query("SELECT * FROM customers ORDER BY name")
+    fun customers(): Flow<List<Customer>>
+
+    @Insert
+    suspend fun insertCustomer(c: Customer): Long
+
+    @Update
+    suspend fun updateCustomer(c: Customer)
+
+    @Delete
+    suspend fun deleteCustomer(c: Customer)
+
+    @Query("SELECT * FROM amc_contracts ORDER BY nextDueAt")
+    fun amcFlow(): Flow<List<AmcContract>>
+
+    @Query("SELECT * FROM amc_contracts")
+    suspend fun allAmc(): List<AmcContract>
+
+    @Insert
+    suspend fun insertAmc(a: AmcContract): Long
+
+    @Update
+    suspend fun updateAmc(a: AmcContract)
+
+    @Delete
+    suspend fun deleteAmc(a: AmcContract)
+
+    @Query("SELECT * FROM customers")
+    suspend fun allCustomers(): List<Customer>
+
+    @Query("SELECT * FROM leads ORDER BY createdAt DESC")
+    fun leads(): Flow<List<Lead>>
+
+    @Query("SELECT * FROM leads")
+    suspend fun allLeads(): List<Lead>
+
+    @Insert
+    suspend fun insertLead(l: Lead): Long
+
+    @Update
+    suspend fun updateLead(l: Lead)
+
+    @Delete
+    suspend fun deleteLead(l: Lead)
+
+    @Query("SELECT * FROM interactions ORDER BY at DESC")
+    fun interactions(): Flow<List<Interaction>>
+
+    @Insert
+    suspend fun insertInteraction(i: Interaction): Long
+
+    @Query("DELETE FROM interactions WHERE refType = :type AND refId = :refId")
+    suspend fun deleteInteractionsFor(type: String, refId: Long)
+
+    @Query("SELECT * FROM quotes ORDER BY createdAt DESC")
+    fun quotes(): Flow<List<Quote>>
+
+    @Query("SELECT * FROM quote_items")
+    fun quoteItems(): Flow<List<QuoteItem>>
+
+    @Query("SELECT COUNT(*) FROM quotes")
+    suspend fun quoteCount(): Int
+
+    @Insert
+    suspend fun insertQuote(q: Quote): Long
+
+    @Update
+    suspend fun updateQuote(q: Quote)
+
+    @Insert
+    suspend fun insertQuoteItem(i: QuoteItem): Long
+
+    @Query("DELETE FROM quote_items WHERE quoteId = :id")
+    suspend fun deleteItemsFor(id: Long)
+
+    @Delete
+    suspend fun deleteQuote(q: Quote)
 }
 
 @Database(
-    entities = [Employee::class, WorkItem::class, WorkNote::class, Attendance::class],
-    version = 2,
+    entities = [Employee::class, WorkItem::class, WorkNote::class, Attendance::class, Customer::class, AmcContract::class, Lead::class, Interaction::class, Quote::class, QuoteItem::class],
+    version = 6,
     exportSchema = false
 )
 abstract class AppDb : RoomDatabase() {
@@ -160,7 +340,7 @@ abstract class AppDb : RoomDatabase() {
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext, AppDb::class.java, "bizwork.db"
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
             }
     }
 }

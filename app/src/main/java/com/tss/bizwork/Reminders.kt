@@ -34,6 +34,8 @@ object Notifier {
         val channel = NotificationChannel(CHANNEL, "Work reminders", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Job and complaint reminders with sound"
             enableVibration(true)
+            enableLights(true)
+            lightColor = 0xFF1F7BC4.toInt()
             setSound(sound, attrs)
         }
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -43,6 +45,8 @@ object Notifier {
     fun show(ctx: Context, id: Int, title: String, text: String) {
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setColor(0xFF1F7BC4.toInt())
+            .setColorized(false)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -81,6 +85,34 @@ object ReminderScheduler {
         } else {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, pi)
         }
+    }
+
+    private fun amcCode(id: Long): Int = (500_000_000L + id).toInt()
+
+    @SuppressLint("NewApi")
+    fun scheduleAmc(ctx: Context, a: AmcContract, customerName: String) {
+        if (!a.active || a.nextDueAt <= System.currentTimeMillis()) return
+        val intent = Intent(ctx, ReminderReceiver::class.java)
+            .putExtra("id", amcCode(a.id).toLong())
+            .putExtra("title", "Service due: $customerName")
+            .putExtra("text", "${a.title} is due on ${fmtDateTime(a.nextDueAt)}")
+        val pi = PendingIntent.getBroadcast(
+            ctx, amcCode(a.id), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, a.nextDueAt, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, a.nextDueAt, pi)
+    }
+
+    fun cancelAmc(ctx: Context, id: Long) {
+        val pi = PendingIntent.getBroadcast(
+            ctx, amcCode(id), Intent(ctx, ReminderReceiver::class.java),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        ctx.getSystemService(AlarmManager::class.java).cancel(pi)
+        pi.cancel()
     }
 
     fun cancel(ctx: Context, id: Long) {
@@ -170,6 +202,8 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 AppDb.get(context).dao().allWork().forEach { ReminderScheduler.schedule(context, it) }
+                AppDb.get(context).dao().allAmc().forEach { ReminderScheduler.scheduleAmc(context, it, "Service") }
+                AppDb.get(context).dao().allLeads().forEach { FollowUps.schedule(context, it) }
             } finally {
                 pending.finish()
             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -217,6 +218,7 @@ enum class MainTab(val label: String, val icon: ImageVector) {
     CAL("Calendar", Icons.Filled.DateRange),
     CUST("CRM", Icons.Filled.Star),
     ATT("Attendance", Icons.Filled.Person),
+    SITE("Site", Icons.Filled.Edit),
     REPORT("Reports", Icons.Filled.Share)
 }
 
@@ -249,6 +251,7 @@ fun MainTabs(vm: AppVm, user: Employee, employees: List<Employee>, onOpen: (Long
                 MainTab.CAL -> CalendarTab(vm, user, employees, onOpen)
                 MainTab.ATT -> AttendanceTab(vm, user, employees)
                 MainTab.CUST -> CrmTab(vm, user)
+                MainTab.SITE -> SiteTab(vm, user)
                 MainTab.REPORT -> ReportsTab(vm, user)
             } }
         }

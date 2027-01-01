@@ -345,6 +345,49 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Site log: projects, daily work, workers, materials ----
+
+    val siteProjects: StateFlow<List<SiteProject>> =
+        dao.siteProjects().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val siteDays: StateFlow<List<SiteDay>> =
+        dao.siteDays().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val siteMaterials: StateFlow<List<SiteMaterial>> =
+        dao.siteMaterials().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun createSiteProject(name: String, days: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = days.coerceIn(1, 120)
+            val id = dao.insertProject(SiteProject(name = name.trim(), totalDays = count))
+            dao.insertSiteDays((1..count).map { SiteDay(projectId = id, dayNo = it) })
+            message.value = "Project created"
+        }
+    }
+
+    fun updateSiteDay(d: SiteDay) {
+        viewModelScope.launch(Dispatchers.IO) { dao.updateSiteDay(d) }
+    }
+
+    fun addSiteMaterial(m: SiteMaterial) {
+        viewModelScope.launch(Dispatchers.IO) { dao.insertSiteMaterial(m) }
+    }
+
+    fun updateSiteMaterial(m: SiteMaterial) {
+        viewModelScope.launch(Dispatchers.IO) { dao.updateSiteMaterial(m) }
+    }
+
+    fun deleteSiteMaterial(m: SiteMaterial) {
+        viewModelScope.launch(Dispatchers.IO) { dao.deleteSiteMaterial(m) }
+    }
+
+    fun deleteSiteProject(p: SiteProject) {
+        if (_me.value?.isAdmin != true) return
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteMaterialsFor(p.id)
+            dao.deleteDaysFor(p.id)
+            dao.deleteProject(p)
+        }
+    }
+
     // ---- Reports ----
 
     fun export(p: Period, fmt: Fmt, onReady: (File) -> Unit) {

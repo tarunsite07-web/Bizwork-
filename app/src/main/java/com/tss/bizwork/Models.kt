@@ -186,6 +186,47 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+@Entity(tableName = "site_projects")
+data class SiteProject(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val totalDays: Int = 30,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "site_days", indices = [Index("projectId")])
+data class SiteDay(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val dayNo: Int,
+    val date: String = "",
+    val workDone: String = "",
+    val workers: String = "",
+    val notes: String = ""
+)
+
+@Entity(tableName = "site_materials", indices = [Index("projectId")])
+data class SiteMaterial(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val dayNo: Int,
+    val name: String,
+    val unit: String = "",
+    val qtyNeeded: Long = 0L,
+    val qtyDelivered: Long = 0L,
+    val deliveredOn: String = ""
+)
+
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `site_projects` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `totalDays` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `site_days` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `projectId` INTEGER NOT NULL, `dayNo` INTEGER NOT NULL, `date` TEXT NOT NULL, `workDone` TEXT NOT NULL, `workers` TEXT NOT NULL, `notes` TEXT NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_site_days_projectId` ON `site_days` (`projectId`)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `site_materials` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `projectId` INTEGER NOT NULL, `dayNo` INTEGER NOT NULL, `name` TEXT NOT NULL, `unit` TEXT NOT NULL, `qtyNeeded` INTEGER NOT NULL, `qtyDelivered` INTEGER NOT NULL, `deliveredOn` TEXT NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_site_materials_projectId` ON `site_materials` (`projectId`)")
+    }
+}
+
 @Dao
 interface AppDao {
     @Query("SELECT * FROM employees ORDER BY name")
@@ -322,11 +363,47 @@ interface AppDao {
 
     @Delete
     suspend fun deleteQuote(q: Quote)
+
+    @Query("SELECT * FROM site_projects ORDER BY createdAt DESC")
+    fun siteProjects(): Flow<List<SiteProject>>
+
+    @Insert
+    suspend fun insertProject(p: SiteProject): Long
+
+    @Delete
+    suspend fun deleteProject(p: SiteProject)
+
+    @Query("SELECT * FROM site_days ORDER BY dayNo")
+    fun siteDays(): Flow<List<SiteDay>>
+
+    @Insert
+    suspend fun insertSiteDays(days: List<SiteDay>)
+
+    @Update
+    suspend fun updateSiteDay(d: SiteDay)
+
+    @Query("DELETE FROM site_days WHERE projectId = :id")
+    suspend fun deleteDaysFor(id: Long)
+
+    @Query("SELECT * FROM site_materials")
+    fun siteMaterials(): Flow<List<SiteMaterial>>
+
+    @Insert
+    suspend fun insertSiteMaterial(m: SiteMaterial): Long
+
+    @Update
+    suspend fun updateSiteMaterial(m: SiteMaterial)
+
+    @Delete
+    suspend fun deleteSiteMaterial(m: SiteMaterial)
+
+    @Query("DELETE FROM site_materials WHERE projectId = :id")
+    suspend fun deleteMaterialsFor(id: Long)
 }
 
 @Database(
-    entities = [Employee::class, WorkItem::class, WorkNote::class, Attendance::class, Customer::class, AmcContract::class, Lead::class, Interaction::class, Quote::class, QuoteItem::class],
-    version = 6,
+    entities = [Employee::class, WorkItem::class, WorkNote::class, Attendance::class, Customer::class, AmcContract::class, Lead::class, Interaction::class, Quote::class, QuoteItem::class, SiteProject::class, SiteDay::class, SiteMaterial::class],
+    version = 7,
     exportSchema = false
 )
 abstract class AppDb : RoomDatabase() {
@@ -340,7 +417,7 @@ abstract class AppDb : RoomDatabase() {
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext, AppDb::class.java, "bizwork.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
             }
     }
 }
